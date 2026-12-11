@@ -1,0 +1,14 @@
+# Normalize line endings for text files
+* text=auto
+
+*.cs      text diff=csharp
+*.csproj  text
+*.sln     text eol=crlf
+*.vsixmanifest text
+*.hlsl    text
+*.md      text
+
+# Binary assets
+*.mp4 binary
+*.gif binary
+*.png binary
