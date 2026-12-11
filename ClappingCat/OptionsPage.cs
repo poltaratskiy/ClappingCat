@@ -28,11 +28,5 @@ namespace ClappingCat
 
         [Category("Sound"), DisplayName("Volume (0-100)")]
         public int Volume { get; set; } = 60;
-
-        [Category("Chroma key"), DisplayName("Threshold"), Description("How green a pixel must be to become transparent (0.0-1.0). Lower = cuts more.")]
-        public double KeyThreshold { get; set; } = 0.08;
-
-        [Category("Chroma key"), DisplayName("Softness"), Description("Edge smoothness (0.0-1.0).")]
-        public double KeySoftness { get; set; } = 0.12;
     }
 }

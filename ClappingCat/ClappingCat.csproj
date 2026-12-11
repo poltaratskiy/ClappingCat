@@ -64,14 +64,18 @@
       <SubType>Designer</SubType>
     </None>
     <!-- Shader source: compiled at runtime with d3dcompiler_47.dll (part of Windows 10/11) -->
-    <EmbeddedResource Include="Shaders\ChromaKey.hlsl">
-      <LogicalName>ClappingCat.ChromaKey.hlsl</LogicalName>
-    </EmbeddedResource>
     <!-- The video ships next to the DLL inside the VSIX: MediaElement plays files/URIs only, not streams -->
     <Content Include="LICENSE.txt">
       <IncludeInVSIX>true</IncludeInVSIX>
     </Content>
     <Content Include="Media\cat.mp4">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="Media\frames\*.png">
+      <IncludeInVSIX>true</IncludeInVSIX>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="Media\clap.wav">
       <IncludeInVSIX>true</IncludeInVSIX>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>

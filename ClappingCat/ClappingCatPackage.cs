@@ -41,15 +41,15 @@ namespace ClappingCat
                 return;
 
             string dir = Path.GetDirectoryName(typeof(ClappingCatPackage).Assembly.Location);
-            string video = Path.Combine(dir, "Media", "cat.mp4");
-            if (!File.Exists(video))
+            string media = Path.Combine(dir, "Media");
+            if (!Directory.Exists(Path.Combine(media, "frames")))
                 return;
 
             IntPtr owner = IntPtr.Zero;
             if (Application.Current?.MainWindow is Window main)
                 owner = new WindowInteropHelper(main).Handle;
 
-            _host.Show(video, CatSettings.From(options), owner);
+            _host.Show(media, CatSettings.From(options), owner);
         }
 
         protected override void Dispose(bool disposing)

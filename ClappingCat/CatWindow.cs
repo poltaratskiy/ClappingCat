@@ -1,30 +1,48 @@
 using System;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 
 namespace ClappingCat
 {
     /// <summary>
-    /// Borderless transparent window on top of Visual Studio. It never takes focus
-    /// and lets clicks pass through, so the cat never gets in your way.
-    /// Lives on its own UI thread (see <see cref="CatHost"/>).
+    /// Borderless transparent window on top of Visual Studio that plays pre-keyed
+    /// PNG frames (with alpha) plus a separate sound. It never takes focus and lets
+    /// clicks pass through. Lives on its own UI thread (see <see cref="CatHost"/>).
     /// </summary>
     internal sealed class CatWindow : Window
     {
-        private readonly MediaElement _media;
+        /// <summary>Frame rate the PNG frames were exported with.</summary>
+        private const double Fps = 15;
+
+        private readonly string[] _frames;
+        private readonly Image _image;
         private readonly CatPosition _position;
         private readonly IntPtr _ownerHwnd;
-        private readonly DispatcherTimer _safetyTimer;
+        private readonly DispatcherTimer _tick;
+        private readonly DispatcherTimer _audioTimeout;
+        private MediaPlayer _audio;
+        private Stopwatch _clock;
+        private int _shownFrame = -1;
         private bool _closing;
 
-        public CatWindow(string videoPath, CatSettings settings, IntPtr ownerHwnd)
+        public CatWindow(string mediaDir, CatSettings settings, IntPtr ownerHwnd)
         {
             _position = settings.Position;
             _ownerHwnd = ownerHwnd;
+
+            _frames = Directory.GetFiles(Path.Combine(mediaDir, "frames"), "*.png")
+                .OrderBy(p => p, StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+            if (_frames.Length == 0)
+                throw new FileNotFoundException("No cat frames found in " + mediaDir);
 
             WindowStyle = WindowStyle.None;
             AllowsTransparency = true;
@@ -34,53 +52,95 @@ namespace ClappingCat
             ShowActivated = false;
             Focusable = false;
             SizeToContent = SizeToContent.WidthAndHeight;
-            Opacity = 0; // shown once the video is open and the window is positioned
+            Opacity = 0; // shown once the window is positioned
 
             // Owner lives on another thread, so set it through Win32: stays above VS, not above other apps
             if (ownerHwnd != IntPtr.Zero)
                 new WindowInteropHelper(this).Owner = ownerHwnd;
 
-            _media = new MediaElement
+            _image = new Image
             {
-                Source = new Uri(videoPath, UriKind.Absolute),
-                LoadedBehavior = MediaState.Manual,
-                UnloadedBehavior = MediaState.Close,
+                Source = LoadFrame(0),
                 Width = Math.Max(50, settings.Width),
-                Stretch = Stretch.Uniform,
-                IsMuted = !settings.PlaySound,
-                Volume = Math.Max(0, Math.Min(100, settings.Volume)) / 100.0,
-                Effect = new ChromaKeyEffect
-                {
-                    Threshold = settings.KeyThreshold,
-                    Softness = settings.KeySoftness
-                }
+                Stretch = Stretch.Uniform
             };
-            _media.MediaOpened += OnMediaOpened;
-            _media.MediaEnded += (s, e) => SafeClose();
-            _media.MediaFailed += (s, e) =>
-            {
-                CatHost.LogError("Video failed: " + e.ErrorException);
-                SafeClose();
-            };
-            Content = _media;
+            RenderOptions.SetBitmapScalingMode(_image, BitmapScalingMode.HighQuality);
+            Content = _image;
 
-            // Safety net: close even if the video gets stuck
-            _safetyTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(15) };
-            _safetyTimer.Tick += (s, e) => SafeClose();
+            // Frame index is computed from elapsed time, so a hiccup skips frames
+            // instead of slowing down and drifting away from the sound.
+            _tick = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(15) };
+            _tick.Tick += OnTick;
+
+            // If the sound is slow to open (or broken), start the animation anyway
+            _audioTimeout = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(700) };
+            _audioTimeout.Tick += (s, e) => StartAnimation();
 
             Loaded += (s, e) =>
             {
-                _media.Play();
-                _safetyTimer.Start();
+                UpdateLayout();
+                PlaceOverVisualStudio();
+                Opacity = 1;
+                StartSound(Path.Combine(mediaDir, "clap.wav"), settings);
             };
         }
 
-        private void OnMediaOpened(object sender, RoutedEventArgs e)
+        private void StartSound(string wavPath, CatSettings settings)
         {
-            // Window size is only known once the video is open: force a layout pass, then position
-            UpdateLayout();
-            PlaceOverVisualStudio();
-            Opacity = 1;
+            if (!settings.PlaySound || !File.Exists(wavPath))
+            {
+                StartAnimation();
+                return;
+            }
+
+            _audio = new MediaPlayer { Volume = Math.Max(0, Math.Min(100, settings.Volume)) / 100.0 };
+            _audio.MediaOpened += (s, e) =>
+            {
+                _audio.Play();
+                StartAnimation();
+            };
+            _audio.MediaFailed += (s, e) =>
+            {
+                CatHost.LogError("Sound failed: " + e.ErrorException);
+                StartAnimation();
+            };
+            _audio.Open(new Uri(wavPath, UriKind.Absolute));
+            _audioTimeout.Start();
+        }
+
+        private void StartAnimation()
+        {
+            _audioTimeout.Stop();
+            if (_clock != null || _closing)
+                return;
+            _clock = Stopwatch.StartNew();
+            _tick.Start();
+        }
+
+        private void OnTick(object sender, EventArgs e)
+        {
+            int index = (int)(_clock.Elapsed.TotalSeconds * Fps);
+            if (index >= _frames.Length)
+            {
+                SafeClose();
+                return;
+            }
+            if (index != _shownFrame)
+            {
+                _image.Source = LoadFrame(index);
+                _shownFrame = index;
+            }
+        }
+
+        private BitmapSource LoadFrame(int index)
+        {
+            var bitmap = new BitmapImage();
+            bitmap.BeginInit();
+            bitmap.CacheOption = BitmapCacheOption.OnLoad; // read the file now and release it
+            bitmap.UriSource = new Uri(_frames[index], UriKind.Absolute);
+            bitmap.EndInit();
+            bitmap.Freeze();
+            return bitmap;
         }
 
         private void PlaceOverVisualStudio()
@@ -131,22 +191,24 @@ namespace ClappingCat
             SetWindowLong(hwnd, GWL_EXSTYLE, ex | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE);
         }
 
-        /// <summary>Hides first (a stopped MediaElement paints black), then closes once.</summary>
+        /// <summary>Close() throws on an already closed window, so guard against it.</summary>
         public void SafeClose()
         {
             if (_closing) return;
             _closing = true;
-            Opacity = 0;
-            _safetyTimer.Stop();
             Close();
         }
 
         protected override void OnClosed(EventArgs e)
         {
             _closing = true;
-            _safetyTimer.Stop();
-            _media.Stop();
-            _media.Close();
+            _tick.Stop();
+            _audioTimeout.Stop();
+            if (_audio != null)
+            {
+                _audio.Stop();
+                _audio.Close();
+            }
             base.OnClosed(e);
         }
 
